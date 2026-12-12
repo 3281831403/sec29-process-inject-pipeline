@@ -9,7 +9,9 @@ Only lines of the named verdict count.  The events column is how many writes a
 technique landed, the depth column is the deepest frame among them, the permille
 column is that count in thousandths of the image's lines of that verdict,
 techniques under the floor are dropped, and the rest come out by events, then
-depth, then technique.
+depth, then technique.  The ledger already holds the folded per technique blocks,
+so one question walks one image's technique slots and bills one work unit per
+slot it examines; a shelf hit answers straight from the store and bills nothing.
 """
 
 from __future__ import annotations
@@ -49,35 +51,47 @@ def run(index, shelf, spec, budget=None):
     """Assemble the rows for an already screened question."""
     budget = Budget() if budget is None else budget
     group = spec["image"]
+    verdict = spec["verdict"]
     floor = spec["floor"]
     limit = spec["limit"]
-    key = (group, spec["verdict"], floor, limit)
+    key = (group, verdict, floor, limit)
     ready = shelf.fetch(key)
     if ready is not None:
         return ready
-    seen = {}
-    for record in index["records"]:
-        budget.charge(3)
-        if record["image"] != group:
-            continue
-        cell = seen.setdefault(record["technique"], [0, 0])
-        cell[0] += 1
-        if record["depth"] > cell[1]:
-            cell[1] = record["depth"]
-    total = sum(cell[0] for cell in seen.values())
+
+    gathered = []
+    total = 0
+    gslot = index["cells"].get(group)
+    if gslot is not None:
+        for sub, sslot in gslot.items():
+            budget.charge(1)
+            block = sslot.get(verdict)
+            if block is None:
+                continue
+            hits = 0
+            peak = 0
+            for tally, depth in block.values():
+                hits += tally
+                if depth > peak:
+                    peak = depth
+            if hits == 0:
+                continue
+            total += hits
+            gathered.append((sub, hits, peak))
+
     rows = []
-    for sub, cell in seen.items():
-        budget.charge(1)
+    for sub, hits, peak in gathered:
+        if hits < floor:
+            continue
         rows.append(
             {
                 "technique": sub,
-                "events": cell[0],
-                "depth_max": cell[1],
-                "permille": 0 if total == 0 else cell[0] * 1000 // total,
+                "events": hits,
+                "depth_max": peak,
+                "permille": 0 if total == 0 else hits * 1000 // total,
             }
         )
-    rows.sort(key=lambda row: (-row["events"],))
+    rows.sort(key=lambda row: (-row["events"], -row["depth_max"], row["technique"]))
     rows = rows[:limit]
-    rows = [row for row in rows if row["events"] >= floor]
     shelf.keep(key, rows)
     return rows

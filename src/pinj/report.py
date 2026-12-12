@@ -1,10 +1,11 @@
 """Batch summary.
 
 Fourteen fixed keys and nothing else: what was seen, what was dropped and why,
-how many images and techniques the batch covers, the two store counters, the
-verdict split, the busiest images, the images leading the allowed verdict and a
-version.  The text form is the same document with sorted keys, so two passes
-over one batch render one line.
+how many images and techniques the batch covers, the two store counters, how
+many questions were asked and answered, the verdict split, the busiest images,
+the images leading the allowed verdict and a version.  Every value is a pure
+function of the state, so two passes over one batch render one line and the
+refusal of a bad question leaves the text untouched.
 """
 
 from __future__ import annotations
@@ -28,11 +29,9 @@ def build(state):
     stats = state["stats"]
     store = state["shelf"].stats()
     index = state["index"]
-    split = {}
+    split = {name: 0 for name in STATES}
     for record in index["records"]:
-        split[record["verdict"]] = split.get(record["verdict"], 0) + 1
-    for name in STATES:
-        split.setdefault(name, 0)
+        split[record["verdict"]] += 1
     return {
         "events": int(stats.get("seen", 0)),
         "dropped": int(stats.get("rejected", 0)),
@@ -42,14 +41,15 @@ def build(state):
         "techniques": len({sub for gslot in index["cells"].values() for sub in gslot}),
         "asked": int(stats.get("requests", 0)),
         "answered": int(stats.get("served", 0)),
+        "hits": int(store["hits"]),
+        "misses": int(store["misses"]),
         "verdict_split": split,
         "top_images": _leaders(index, STATES[0]),
         "allowed_images": _leaders(index, STATES[1], 2),
-        "elapsed_ms": round(__import__("time").time() % 1000.0, 6),
         "version": "1",
     }
 
 
 def render(report):
-    """Render a summary as text."""
+    """Render a summary as deterministic text."""
     return json.dumps(report, indent=1, sort_keys=True)

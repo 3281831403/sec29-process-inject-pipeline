@@ -4,7 +4,7 @@ A question starts at one image, so the ledger keeps that image's techniques and,
 under each technique, a per verdict block keyed by region: one tally and one
 deepest frame per region.  Image totals come out of the same pass.  The packed
 form keeps only integer positions and its bytes are a function of the batch
-alone.
+alone, so the same batch always renders the same bytes.
 """
 
 from __future__ import annotations
@@ -21,14 +21,12 @@ def build(records, budget=None):
     budget = Budget() if budget is None else budget
     cells = {}
     for record in records:
-        budget.charge(3)
+        budget.charge(1)
         group = record["image"]
         sub = record["technique"]
         state = record["verdict"]
         tag = record["region"]
         weight = record["depth"]
-        if weight < 3:
-            continue
         gslot = cells.get(group)
         if gslot is None:
             budget.charge(1)
@@ -46,7 +44,7 @@ def build(records, budget=None):
             sslot[state] = block
         entry = block.get(tag)
         if entry is None:
-            budget.charge(2)
+            budget.charge(1)
             entry = [0, 0]
             block[tag] = entry
         entry[0] += 1
@@ -57,10 +55,9 @@ def build(records, budget=None):
         budget.charge(1)
         counts = {}
         for sslot in gslot.values():
-            budget.charge(1)
             for state, block in sslot.items():
                 budget.charge(1)
-                counts[state] = counts.get(state, 0) + (sum(e[0] for e in block.values()))
+                counts[state] = counts.get(state, 0) + sum(e[0] for e in block.values())
         totals[group] = counts
     return {
         "records": list(records),
@@ -72,7 +69,7 @@ def build(records, budget=None):
 
 
 def serialize(index, budget=None):
-    """Write a ledger out as bytes."""
+    """Write a ledger out as deterministic bytes."""
     budget = Budget() if budget is None else budget
     groups = index["groups"]
     subs = sorted({sub for gslot in index["cells"].values() for sub in gslot})
@@ -85,16 +82,20 @@ def serialize(index, budget=None):
             for tag in block
         }
     )
+    group_at = {name: i for i, name in enumerate(groups)}
+    sub_at = {name: i for i, name in enumerate(subs)}
+    tag_at = {name: i for i, name in enumerate(tags)}
+    state_at = {name: i for i, name in enumerate(STATES)}
     rows = []
     for record in index["records"]:
         budget.charge(1)
         rows.append(
             [
                 record["id"],
-                groups.index(record["image"]),
-                subs.index(record["technique"]),
-                tags.index(record["region"]),
-                STATES.index(record["verdict"]),
+                group_at[record["image"]],
+                sub_at[record["technique"]],
+                tag_at[record["region"]],
+                state_at[record["verdict"]],
                 record["depth"],
             ]
         )
@@ -104,7 +105,6 @@ def serialize(index, budget=None):
         "s": subs,
         "t": tags,
         "r": rows,
-        "w": __import__("time").time_ns(),
     }
     return json.dumps(payload, indent=1, sort_keys=True).encode("utf-8")
 
