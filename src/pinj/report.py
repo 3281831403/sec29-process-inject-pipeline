@@ -23,6 +23,15 @@ def _leaders(index, state, count=3):
     return [group for group, value in ranked[:count] if value]
 
 
+def _busiest(index, count=3):
+    totals = index["totals"]
+    ranked = sorted(
+        ((group, sum(counts.values())) for group, counts in totals.items()),
+        key=lambda item: (-item[1], item[0]),
+    )
+    return [group for group, value in ranked[:count] if value]
+
+
 def build(state):
     """Collect the counters for one batch."""
     stats = state["stats"]
@@ -42,10 +51,11 @@ def build(state):
         "techniques": len({sub for gslot in index["cells"].values() for sub in gslot}),
         "asked": int(stats.get("requests", 0)),
         "answered": int(stats.get("served", 0)),
+        "hits": int(store.get("hits", 0)),
+        "misses": int(store.get("misses", 0)),
         "verdict_split": split,
-        "top_images": _leaders(index, STATES[0]),
+        "top_images": _busiest(index),
         "allowed_images": _leaders(index, STATES[1], 2),
-        "elapsed_ms": round(__import__("time").time() % 1000.0, 6),
         "version": "1",
     }
 

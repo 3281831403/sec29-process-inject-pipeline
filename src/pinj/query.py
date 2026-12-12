@@ -49,35 +49,42 @@ def run(index, shelf, spec, budget=None):
     """Assemble the rows for an already screened question."""
     budget = Budget() if budget is None else budget
     group = spec["image"]
+    state = spec["verdict"]
     floor = spec["floor"]
     limit = spec["limit"]
-    key = (group, spec["verdict"], floor, limit)
+    key = (group, state, floor, limit)
     ready = shelf.fetch(key)
     if ready is not None:
         return ready
-    seen = {}
-    for record in index["records"]:
-        budget.charge(3)
-        if record["image"] != group:
-            continue
-        cell = seen.setdefault(record["technique"], [0, 0])
-        cell[0] += 1
-        if record["depth"] > cell[1]:
-            cell[1] = record["depth"]
-    total = sum(cell[0] for cell in seen.values())
+    total = 0
     rows = []
-    for sub, cell in seen.items():
-        budget.charge(1)
-        rows.append(
-            {
-                "technique": sub,
-                "events": cell[0],
-                "depth_max": cell[1],
-                "permille": 0 if total == 0 else cell[0] * 1000 // total,
-            }
-        )
-    rows.sort(key=lambda row: (-row["events"],))
+    gslot = index["cells"].get(group)
+    if gslot is not None:
+        for sub, sslot in gslot.items():
+            block = sslot.get(state)
+            if block is None:
+                continue
+            budget.charge(1)
+            events = 0
+            peak = 0
+            for count, deepest in block.values():
+                events += count
+                if deepest > peak:
+                    peak = deepest
+            total += events
+            if events < floor:
+                continue
+            rows.append(
+                {
+                    "technique": sub,
+                    "events": events,
+                    "depth_max": peak,
+                    "permille": 0,
+                }
+            )
+    for row in rows:
+        row["permille"] = 0 if total == 0 else row["events"] * 1000 // total
+    rows.sort(key=lambda row: (-row["events"], -row["depth_max"], row["technique"]))
     rows = rows[:limit]
-    rows = [row for row in rows if row["events"] >= floor]
     shelf.keep(key, rows)
     return rows
